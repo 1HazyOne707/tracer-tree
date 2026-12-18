@@ -16,6 +16,7 @@ import tracer
 
 
 def pytest_configure(config):
+    os.environ["TRACER_DISABLE_SUBPROCESS_INJECTION"] = "1"
     log_dir = os.environ.get("TRACER_TREE_LOG_DIR", "tracer_logs")
     project = os.environ.get("TRACER_TREE_PROJECT", Path.cwd().name or "pytest")
     if tracer._LOG_HANDLE is None:
