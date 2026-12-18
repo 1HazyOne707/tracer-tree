@@ -23,7 +23,7 @@ The pytest plugin emits:
 - `call` / `return`: runtime function observations with `payload.test_id`, `call_id`, `parent_call_id`, source file and function-entry line, duration on return, and thread ID.
 - `import`, `file_read`, `file_write`, and `file_open`: supporting observations. These may be process-level rather than unique to a single test (for example, a module's first import may happen during collection).
 
-Every event has top-level `schema_version: "1.0"`. The pytest plugin suppresses `args_preview` and `return_preview`. It sets the active test identity for the pytest worker process, so calls from threads created during that test inherit the ID. Each worker process writes a PID-suffixed log. Subprocess auto-injection is disabled in pytest plugin mode; child processes not independently instrumented do not produce test-attributed events.
+Every event has top-level `schema_version: "1.0"`. The pytest plugin suppresses `args_preview` and `return_preview`. It sets the active test identity for the pytest worker process, so calls from threads executing during that test inherit the ID. A long-lived background thread that continues after a test boundary can be associated with whichever test is active when it next executes; treat those events as ambiguous. Each worker process writes a PID-suffixed log. Subprocess auto-injection is disabled in pytest plugin mode; child processes not independently instrumented do not produce test-attributed events.
 
 ## Evidence limitations
 
