@@ -1,3 +1,5 @@
+"""INTEGRATION_STATUS: pytest runtime events are validated in a child test process."""
+
 import json
 import os
 import subprocess
@@ -15,6 +17,9 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
         "    return value + 1\n"
         "\n"
         "def test_pass():\n"
+        "    worker = threading.Thread(target=helper, args=(2,))\n"
+        "    worker.start()\n"
+        "    worker.join()\n"
         "    assert helper(2) == 3\n"
         "\n"
         "def test_fail():\n"
@@ -60,6 +65,12 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
     assert any(
         event["payload"].get("test_id") == "test_sample.py::test_fail"
         and event["payload"].get("function", "").endswith(".helper")
+        for event in calls
+    )
+    assert any(
+        event["payload"].get("test_id") == "test_sample.py::test_pass"
+        and event["payload"].get("function", "").endswith(".helper")
+        and event["payload"].get("thread_id") is not None
         for event in calls
     )
 
