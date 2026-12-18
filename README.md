@@ -4,7 +4,8 @@ Tracer Tree is a small Python runtime-observation toolkit. It combines a functio
 
 ## Components
 
-- `tracer.py` — installs Python tracing and records JSONL events for function calls and returns, imports, and file opens/reads/writes. It also records call counts, durations, and file summaries.
+- `tracer.py` — installs Python tracing and records versioned JSONL events for function calls and returns, imports, and file opens/reads/writes. It also records call counts, durations, and file summaries.
+- `tracer_pytest_plugin.py` — optional pytest plugin that tags runtime events with the exact pytest node ID and records each test outcome.
 - `run_with_tracer.py` — starts the tracer and runs a target Python entry point.
 - `tracer_tree.py` — reads tracer JSONL logs and prints a project tree with observed execution, repeated-call, import, and unobserved-file classifications, plus summary statistics and hot paths.
 - `tracer_tree_debug.py` — diagnostic view of modules observed in tracer logs and their possible matches in a source tree.
@@ -39,6 +40,26 @@ python -m pytest -q -p no:cacheprovider tests/test_tracer_tree.py
 ```
 
 The implementation currently uses only the Python standard library at runtime. `pytest` is needed to run the tests.
+
+
+## Test-aware CI capture (opt-in)
+
+The pytest plugin associates observed runtime function calls with the test that was running. It emits `pytest_test_start` and `pytest_test_end` events containing the pytest node ID and observed outcome. Call and return events carry that same `test_id`, so a consumer can separate the runtime observations of a failing test from other tests in the same run.
+
+From a checkout of this repository, run:
+
+```bash
+TRACER_TREE_LOG_DIR=tracer_logs \
+TRACER_TREE_PROJECT=your-project \
+PYTHONPATH="$PWD:${PYTHONPATH:-}" \
+python -m pytest -p tracer_pytest_plugin
+```
+
+The plugin is explicitly opt-in. Ordinary pytest runs are unchanged. It disables argument and return-value previews for this mode, and adds the process ID to each log filename so parallel pytest workers do not overwrite each other's files. Runtime events include a `schema_version` field (currently `1.0`).
+
+**Evidence boundary:** this is function-call observation, not statement or branch coverage. The recorded line is the function-entry line; it does not identify every executed source line. The plugin records the pytest outcome, not the reason a test failed. A runtime call correlated with a failing test is evidence of execution, not proof that the call caused the failure.
+
+**Artifact handling:** logs still contain function names, source paths, import names, and filesystem paths. Keep CI artifacts access-controlled and short-lived, and review them before sharing. Argument and return previews are disabled by default in pytest plugin mode. This plugin does not change tests, rerun failures, or submit repairs.
 
 ## Interpretation and limitations
 
