@@ -27,7 +27,6 @@ def pytest_configure(config):
         )
     else:
         tracer.set_capture_previews(False)
-    config._tracer_tree_reports = {}
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
