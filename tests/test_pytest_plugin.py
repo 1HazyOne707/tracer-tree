@@ -31,7 +31,7 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
     env = os.environ.copy()
     env["PYTHONPATH"] = str(REPOSITORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     env["TRACER_TREE_LOG_DIR"] = str(log_dir)
-    env["TRACER_TREE_PROJECT"] = "pytest-plugin-test"
+    env["TRACER_TREE_PROJECT"] = "acme/sample"
     event_path = tmp_path / "github-event.json"
     event_path.write_text(json.dumps({
         "pull_request": {
@@ -61,6 +61,7 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
     assert result.returncode == 1, result.stdout + result.stderr
     logs = list(log_dir.glob("*.jsonl"))
     assert len(logs) == 1
+    assert logs[0].parent == log_dir
     events = [json.loads(line) for line in logs[0].read_text(encoding="utf-8").splitlines()]
 
     run_contexts = [
