@@ -348,8 +348,12 @@ def start(project_name="untitled", log_dir="tracer_logs", *, capture_previews=Tr
     log_path = Path(log_dir)
     log_path.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_project_name = "".join(
+        char if char.isalnum() or char in "._-" else "_"
+        for char in str(project_name)
+    ).strip("._-") or "untitled"
     process_suffix = f"_{os.getpid()}" if include_pid else ""
-    _LOG_FILE = log_path / f"{project_name}_{timestamp}{process_suffix}.jsonl"
+    _LOG_FILE = log_path / f"{safe_project_name}_{timestamp}{process_suffix}.jsonl"
     _LOG_HANDLE = open(_LOG_FILE, "w", buffering=1)
     builtins.open = _patched_open
     builtins.__import__ = _patched_import
