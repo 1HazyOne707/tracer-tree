@@ -1,4 +1,5 @@
-"""Pytest plugin for test-scoped Tracer Tree runtime observations.
+"""INTEGRATION_STATUS: OPT_IN_PYTEST_RUNTIME_CAPTURE.
+Pytest plugin for test-scoped Tracer Tree runtime observations.
 
 Load explicitly with: python -m pytest -p tracer_pytest_plugin
 Runtime events are tagged with the pytest node ID and contain no argument or
