@@ -1,3 +1,10 @@
+"""Tracer Tree runtime observer.
+
+INTEGRATION_STATUS: TEST_AWARE_RUNTIME_EVENTS_AVAILABLE.
+The opt-in pytest plugin adds test IDs/outcomes to function-call observations.
+Pytest mode disables argument/return previews. See README.md for invocation
+and evidence limitations; this is not line or branch coverage.
+"""
 import sys
 import os
 import json
@@ -14,7 +21,7 @@ _LOG_FILE = None
 _LOG_HANDLE = None
 _LOCK = threading.Lock()
 _THREAD_STATE = threading.local()
-_TEST_STATE = threading.local()
+_ACTIVE_TEST_ID = None
 _CAPTURE_PREVIEWS = True
 _CALL_COUNTS = defaultdict(int)
 _CALL_DURATIONS = defaultdict(float)
@@ -45,7 +52,7 @@ def _call_stack():
 
 
 def _current_test_id():
-    return getattr(_TEST_STATE, "nodeid", None)
+    return _ACTIVE_TEST_ID
 
 
 def _current_caller():
@@ -62,13 +69,15 @@ def set_capture_previews(enabled):
 
 
 def set_test_context(nodeid):
-    """Associate subsequent runtime events on this thread with one pytest node ID."""
-    _TEST_STATE.nodeid = str(nodeid)
-    _emit("pytest_test_start", {"test_id": _TEST_STATE.nodeid})
+    """Associate runtime events in this pytest worker process with one test node ID."""
+    global _ACTIVE_TEST_ID
+    _ACTIVE_TEST_ID = str(nodeid)
+    _emit("pytest_test_start", {"test_id": _ACTIVE_TEST_ID})
 
 
 def clear_test_context(outcome, reports=None):
     """Close the active pytest test context and record its observed outcome."""
+    global _ACTIVE_TEST_ID
     nodeid = _current_test_id()
     if nodeid is not None:
         _emit("pytest_test_end", {
@@ -76,7 +85,7 @@ def clear_test_context(outcome, reports=None):
             "outcome": str(outcome),
             "reports": reports if isinstance(reports, list) else [],
         })
-    _TEST_STATE.nodeid = None
+    _ACTIVE_TEST_ID = None
 
 _original_open = builtins.open
 
@@ -243,6 +252,8 @@ _original_subprocess_popen_init = subprocess.Popen.__init__
 _cwd = str(Path.cwd())
 
 def _inject(cmd_list):
+    if os.environ.get("TRACER_DISABLE_SUBPROCESS_INJECTION") == "1":
+        return cmd_list
     if not isinstance(cmd_list, list) or len(cmd_list) < 2:
         return cmd_list
     if cmd_list[1] == "-c" and isinstance(cmd_list[2] if len(cmd_list) > 2 else None, str) and "TRACER_AUTO_START" in (cmd_list[2] if len(cmd_list) > 2 else ""):
