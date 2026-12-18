@@ -1,8 +1,18 @@
 # Tracer Tree runtime event schema
 
-**Status:** IMPLEMENTED; CI validation pending  
+**Status:** IMPLEMENTED; PR CI validation in progress  
 **Schema version:** `1.0`  
 **Producer:** `tracer.py` and opt-in `tracer_pytest_plugin.py`
+
+## CI provenance
+
+The plugin emits a `ci_run_context` event when the GitHub Actions environment is available. It records repository, run ID/attempt, event name, workspace, and two distinct commit identities:
+
+- `head_sha` / `commit_sha`: the source-branch commit. For pull-request events this comes from `github.event.pull_request.head.sha`.
+- `tested_commit_sha`: `GITHUB_SHA`, the commit checked out by the workflow. For pull-request workflows this can be the synthetic merge commit and can differ from the PR head SHA.
+- `base_sha`: the PR base commit when available.
+
+For push and workflow-dispatch events, `head_sha` and `tested_commit_sha` normally match. If a pull-request event payload is unavailable, the plugin omits the CI context rather than incorrectly treating the merge SHA as the PR head SHA.
 
 ## Test identity
 
