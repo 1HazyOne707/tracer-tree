@@ -69,16 +69,44 @@ def set_capture_previews(enabled):
 
 
 def record_ci_run_context():
-    """Record GitHub Actions run identity when all required environment values exist."""
+    """Record both the PR head SHA and the exact commit checked out by Actions."""
     repository = os.environ.get("GITHUB_REPOSITORY")
-    commit_sha = os.environ.get("GITHUB_SHA")
+    tested_commit_sha = os.environ.get("GITHUB_SHA")
     run_id = os.environ.get("GITHUB_RUN_ID")
     workspace = os.environ.get("GITHUB_WORKSPACE")
-    if not all(isinstance(value, str) and value for value in (repository, commit_sha, run_id, workspace)):
+    event_name = os.environ.get("GITHUB_EVENT_NAME")
+    event_payload = {}
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if event_path:
+        try:
+            with _original_open(event_path, "r", encoding="utf-8") as stream:
+                event_payload = json.load(stream)
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            event_payload = {}
+
+    pull_request = event_payload.get("pull_request") if isinstance(event_payload, dict) else None
+    if event_name in {"pull_request", "pull_request_target"}:
+        head = pull_request.get("head") if isinstance(pull_request, dict) else None
+        base = pull_request.get("base") if isinstance(pull_request, dict) else None
+        head_sha = head.get("sha") if isinstance(head, dict) else None
+        base_sha = base.get("sha") if isinstance(base, dict) else None
+        if not isinstance(head_sha, str) or not head_sha:
+            return False
+    else:
+        head_sha = tested_commit_sha
+        base_sha = None
+
+    if not all(isinstance(value, str) and value for value in (
+        repository, tested_commit_sha, head_sha, run_id, workspace,
+    )):
         return False
     _emit("ci_run_context", {
         "repository": repository,
-        "commit_sha": commit_sha,
+        "commit_sha": head_sha,
+        "head_sha": head_sha,
+        "tested_commit_sha": tested_commit_sha,
+        "base_sha": base_sha,
+        "event": event_name,
         "run_id": run_id,
         "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
         "workflow": os.environ.get("GITHUB_WORKFLOW"),
@@ -86,8 +114,6 @@ def record_ci_run_context():
         "workspace": workspace,
     })
     return True
-
-
 def set_test_context(nodeid):
     """Associate runtime events in this pytest worker process with one test node ID."""
     global _ACTIVE_TEST_ID
