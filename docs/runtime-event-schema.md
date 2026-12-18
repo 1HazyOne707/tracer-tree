@@ -1,6 +1,6 @@
 # Tracer Tree runtime event schema
 
-**Status:** IMPLEMENTED; CI PASSED ON PR HEAD ec21807663a53610338d2ceb7e37631b451287c3  
+**Status:** IMPLEMENTED; CI PASSED ON PR HEAD 1517a287ca5bb26aa114a821f7610e35dbd71975  
 **Schema version:** `1.0`  
 **Producer:** `tracer.py` and opt-in `tracer_pytest_plugin.py`
 
