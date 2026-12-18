@@ -97,6 +97,7 @@ def _patched_open(file, mode="r", *args, **kwargs):
         event = "file_open"
     if _LOG_HANDLE:
         entry = {
+            "schema_version": "1.0",
             "ts": time.time(),
             "dt": datetime.now().isoformat(),
             "type": event,
@@ -118,6 +119,7 @@ def _patched_import(name, globals=None, locals=None, fromlist=(), level=0):
         _IMPORTS.add(top)
         if _LOG_HANDLE:
             entry = {
+                "schema_version": "1.0",
                 "ts": time.time(),
                 "dt": datetime.now().isoformat(),
                 "type": "import",
@@ -336,12 +338,12 @@ def stop():
     written_not_read = _FILES_WRITTEN - _FILES_READ
     read_not_written = _FILES_READ - _FILES_WRITTEN
     if _LOG_HANDLE:
-        _LOG_HANDLE.write(json.dumps({"type": "summary_calls", "payload": dict(_CALL_COUNTS)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"type": "summary_durations", "payload": {k: round(v * 1000, 3) for k, v in _CALL_DURATIONS.items()}}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"type": "summary_files_read", "payload": sorted(_FILES_READ)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"type": "summary_files_written", "payload": sorted(_FILES_WRITTEN)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"type": "anomaly_written_not_read", "payload": sorted(written_not_read)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"type": "anomaly_read_not_written", "payload": sorted(read_not_written)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_calls", "payload": dict(_CALL_COUNTS)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_durations", "payload": {k: round(v * 1000, 3) for k, v in _CALL_DURATIONS.items()}}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_files_read", "payload": sorted(_FILES_READ)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_files_written", "payload": sorted(_FILES_WRITTEN)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "anomaly_written_not_read", "payload": sorted(written_not_read)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "anomaly_read_not_written", "payload": sorted(read_not_written)}, default=str) + "\n")
         _LOG_HANDLE.close()
         _LOG_HANDLE = None
     print("\n" + "=" * 60)
