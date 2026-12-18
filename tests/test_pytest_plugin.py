@@ -124,3 +124,11 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
             assert "args_preview" not in event["payload"]
         if event.get("type") == "return":
             assert "return_preview" not in event["payload"]
+
+
+def test_should_trace_skips_frozen_standard_library_modules():
+    import tracer
+
+    assert tracer._should_trace("<frozen posixpath>") is False
+    assert tracer._should_trace("<frozen _collections_abc>") is False
+    assert tracer._should_trace(str(REPOSITORY_ROOT / "tracer_pytest_plugin.py")) is True
