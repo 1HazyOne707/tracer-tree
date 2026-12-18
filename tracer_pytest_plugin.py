@@ -34,6 +34,7 @@ def pytest_configure(config):
 def pytest_runtest_protocol(item, nextitem):
     nodeid = item.nodeid
     item_reports = []
+    item._tracer_tree_reports = item_reports
     tracer.set_test_context(nodeid)
     try:
         yield
