@@ -32,8 +32,17 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
     env["PYTHONPATH"] = str(REPOSITORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     env["TRACER_TREE_LOG_DIR"] = str(log_dir)
     env["TRACER_TREE_PROJECT"] = "pytest-plugin-test"
+    event_path = tmp_path / "github-event.json"
+    event_path.write_text(json.dumps({
+        "pull_request": {
+            "head": {"sha": "a" * 40},
+            "base": {"sha": "c" * 40},
+        },
+    }), encoding="utf-8")
     env["GITHUB_REPOSITORY"] = "acme/sample"
-    env["GITHUB_SHA"] = "a" * 40
+    env["GITHUB_SHA"] = "b" * 40
+    env["GITHUB_EVENT_NAME"] = "pull_request"
+    env["GITHUB_EVENT_PATH"] = str(event_path)
     env["GITHUB_RUN_ID"] = "12345"
     env["GITHUB_RUN_ATTEMPT"] = "1"
     env["GITHUB_WORKFLOW"] = "CI"
@@ -58,17 +67,21 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
         event["payload"] for event in events
         if event.get("type") == "ci_run_context"
     ]
-    assert run_contexts == [{
-        "repository": "acme/sample",
-        "commit_sha": "a" * 40,
-        "run_id": "12345",
-        "run_attempt": "1",
-        "workflow": "CI",
-        "job": "test",
-        "workspace": str(tmp_path),
-        "test_id": None,
-        "thread_id": run_contexts[0]["thread_id"],
-    }]
+    assert len(run_contexts) == 1
+    run_context = run_contexts[0]
+    assert run_context["repository"] == "acme/sample"
+    assert run_context["commit_sha"] == "a" * 40
+    assert run_context["head_sha"] == "a" * 40
+    assert run_context["tested_commit_sha"] == "b" * 40
+    assert run_context["base_sha"] == "c" * 40
+    assert run_context["event"] == "pull_request"
+    assert run_context["run_id"] == "12345"
+    assert run_context["run_attempt"] == "1"
+    assert run_context["workflow"] == "CI"
+    assert run_context["job"] == "test"
+    assert run_context["workspace"] == str(tmp_path)
+    assert run_context["test_id"] is None
+    assert isinstance(run_context["thread_id"], int)
 
     outcomes = {
         event["payload"]["test_id"]: event["payload"]["outcome"]
