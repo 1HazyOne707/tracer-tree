@@ -55,7 +55,7 @@ PYTHONPATH="$PWD:${PYTHONPATH:-}" \
 python -m pytest -p tracer_pytest_plugin
 ```
 
-The plugin is explicitly opt-in. Ordinary pytest runs are unchanged. It disables argument and return-value previews for this mode, and adds the process ID to each log filename so parallel pytest workers do not overwrite each other's files. Runtime events include a `schema_version` field (currently `1.0`).
+The plugin is explicitly opt-in. Ordinary pytest runs are unchanged. It disables argument and return-value previews for this mode, and adds the process ID to each log filename so parallel pytest workers do not overwrite each other's files. Runtime events include a `schema_version` field (currently `1.1`).
 
 **Evidence boundary:** this is function-call observation, not statement or branch coverage. The recorded line is the function-entry line; it does not identify every executed source line. The plugin records the pytest outcome, not the reason a test failed. A runtime call correlated with a failing test is evidence of execution, not proof that the call caused the failure.
 
