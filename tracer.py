@@ -38,6 +38,8 @@ def _should_trace(filename):
     if filename is None:
         return False
     f = filename.lower()
+    if f.startswith("<frozen "):
+        return False
     for ign in _IGNORE_PATHS:
         if ign in f:
             return False
