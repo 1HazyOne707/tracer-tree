@@ -12,6 +12,7 @@ import time
 import builtins
 import threading
 import subprocess
+from contextvars import ContextVar, copy_context
 from pathlib import Path
 from datetime import datetime
 from collections import defaultdict
@@ -21,7 +22,8 @@ _LOG_FILE = None
 _LOG_HANDLE = None
 _LOCK = threading.Lock()
 _THREAD_STATE = threading.local()
-_ACTIVE_TEST_ID = None
+_TEST_CONTEXT = ContextVar("tracer_tree_test_context", default=None)
+_ORIGINAL_THREAD_START = None
 _CAPTURE_PREVIEWS = True
 _CALL_COUNTS = defaultdict(int)
 _CALL_DURATIONS = defaultdict(float)
@@ -32,10 +34,15 @@ _FILES_OPENED = defaultdict(int)
 _FUNCTIONS_CALLED = set()
 _CALL_SEQUENCE = 0
 
+_INSTRUMENTATION_FILES = {os.path.normcase(os.path.abspath(__file__)),
+    os.path.normcase(os.path.abspath(os.path.join(os.path.dirname(__file__), "tracer_pytest_plugin.py")))}
+
 _IGNORE_PATHS = ["/usr/", "/usr/local/", "/lib/", "/opt/", "/etc/", "site-packages", "dist-packages", "tracer.py", "__pycache__", ".pyc", "frozen importlib", "frozen zipimport", "zipimport", "pkgutil"]
 
 def _should_trace(filename):
     if filename is None:
+        return False
+    if os.path.normcase(os.path.abspath(filename)) in _INSTRUMENTATION_FILES:
         return False
     f = filename.lower()
     if f.startswith("<frozen "):
@@ -54,7 +61,45 @@ def _call_stack():
 
 
 def _current_test_id():
-    return _ACTIVE_TEST_ID
+    context = _TEST_CONTEXT.get()
+    return context["nodeid"] if context is not None and context["active"] else None
+
+
+def _install_test_thread_context():
+    """Inherit the originating test at Thread.start, never the later active test."""
+    global _ORIGINAL_THREAD_START
+    if _ORIGINAL_THREAD_START is not None:
+        return
+    original_start = threading.Thread.start
+    _ORIGINAL_THREAD_START = original_start
+
+    def start_with_context(thread, *args, **kwargs):
+        if _current_test_id() is None:
+            return original_start(thread, *args, **kwargs)
+        context = copy_context()
+        original_run = thread.run
+
+        def run_with_context():
+            try:
+                return context.run(original_run)
+            finally:
+                thread.run = original_run
+
+        thread.run = run_with_context
+        try:
+            return original_start(thread, *args, **kwargs)
+        except BaseException:
+            thread.run = original_run
+            raise
+
+    threading.Thread.start = start_with_context
+
+
+def _restore_test_thread_context():
+    global _ORIGINAL_THREAD_START
+    if _ORIGINAL_THREAD_START is not None:
+        threading.Thread.start = _ORIGINAL_THREAD_START
+        _ORIGINAL_THREAD_START = None
 
 
 def _current_caller():
@@ -117,23 +162,27 @@ def record_ci_run_context():
     })
     return True
 def set_test_context(nodeid):
-    """Associate runtime events in this pytest worker process with one test node ID."""
-    global _ACTIVE_TEST_ID
-    _ACTIVE_TEST_ID = str(nodeid)
-    _emit("pytest_test_start", {"test_id": _ACTIVE_TEST_ID})
+    """Begin an execution context with a lifetime shared by its child tasks."""
+    _install_test_thread_context()
+    previous = _TEST_CONTEXT.get()
+    if previous is not None:
+        previous["active"] = False
+    context = {"nodeid": str(nodeid), "active": True}
+    _TEST_CONTEXT.set(context)
+    _emit("pytest_test_start", {"test_id": context["nodeid"]})
 
 
 def clear_test_context(outcome, reports=None):
-    """Close the active pytest test context and record its observed outcome."""
-    global _ACTIVE_TEST_ID
-    nodeid = _current_test_id()
-    if nodeid is not None:
+    """Close the context so late background work stays unassigned."""
+    context = _TEST_CONTEXT.get()
+    if context is not None:
         _emit("pytest_test_end", {
-            "test_id": nodeid,
+            "test_id": context["nodeid"],
             "outcome": str(outcome),
             "reports": reports if isinstance(reports, list) else [],
         })
-    _ACTIVE_TEST_ID = None
+        context["active"] = False
+    _TEST_CONTEXT.set(None)
 
 _original_open = builtins.open
 
@@ -154,7 +203,7 @@ def _patched_open(file, mode="r", *args, **kwargs):
         event = "file_open"
     if _LOG_HANDLE:
         entry = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "ts": time.time(),
             "dt": datetime.now().isoformat(),
             "type": event,
@@ -176,7 +225,7 @@ def _patched_import(name, globals=None, locals=None, fromlist=(), level=0):
         _IMPORTS.add(top)
         if _LOG_HANDLE:
             entry = {
-                "schema_version": "1.0",
+                "schema_version": "1.1",
                 "ts": time.time(),
                 "dt": datetime.now().isoformat(),
                 "type": "import",
@@ -209,8 +258,8 @@ def _tracer(frame, event, arg):
 
         _CALL_SEQUENCE += 1
         call_id = _CALL_SEQUENCE
-        parent_call_id = stack[-1]["call_id"] if stack else None
         test_id = _current_test_id()
+        parent_call_id = stack[-1]["call_id"] if stack and stack[-1]["test_id"] == test_id else None
         call_info = {
             "call_id": call_id,
             "parent_call_id": parent_call_id,
@@ -246,7 +295,7 @@ def _tracer(frame, event, arg):
                             pass
                 payload["args_preview"] = ", ".join(parts)[:80]
             entry = {
-                "schema_version": "1.0",
+                "schema_version": "1.1",
                 "ts": time.time(),
                 "dt": datetime.now().isoformat(),
                 "type": "call",
@@ -280,7 +329,7 @@ def _tracer(frame, event, arg):
                     except Exception:
                         payload["return_preview"] = "<unrepresentable>"
                 entry = {
-                    "schema_version": "1.0",
+                    "schema_version": "1.1",
                     "ts": time.time(),
                     "dt": datetime.now().isoformat(),
                     "type": "return",
@@ -362,7 +411,7 @@ def start(project_name="untitled", log_dir="tracer_logs", *, capture_previews=Tr
     sys.settrace(_tracer)
     threading.settrace(_tracer)
     _emit("tracer_start", {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "log_file": str(_LOG_FILE),
         "pid": os.getpid(),
         "cwd": str(Path.cwd()),
@@ -376,7 +425,7 @@ def _emit(event_type, payload):
     if _LOG_HANDLE is None:
         return
     entry = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "ts": time.time(),
         "dt": datetime.now().isoformat(),
         "type": event_type,
@@ -396,17 +445,22 @@ def stop():
 
     sys.settrace(None)
     threading.settrace(None)
+    _restore_test_thread_context()
+    context = _TEST_CONTEXT.get()
+    if context is not None:
+        context["active"] = False
+    _TEST_CONTEXT.set(None)
     builtins.open = _original_open
     builtins.__import__ = _original_import
     written_not_read = _FILES_WRITTEN - _FILES_READ
     read_not_written = _FILES_READ - _FILES_WRITTEN
     if _LOG_HANDLE:
-        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_calls", "payload": dict(_CALL_COUNTS)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_durations", "payload": {k: round(v * 1000, 3) for k, v in _CALL_DURATIONS.items()}}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_files_read", "payload": sorted(_FILES_READ)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "summary_files_written", "payload": sorted(_FILES_WRITTEN)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "anomaly_written_not_read", "payload": sorted(written_not_read)}, default=str) + "\n")
-        _LOG_HANDLE.write(json.dumps({"schema_version": "1.0", "type": "anomaly_read_not_written", "payload": sorted(read_not_written)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.1", "type": "summary_calls", "payload": dict(_CALL_COUNTS)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.1", "type": "summary_durations", "payload": {k: round(v * 1000, 3) for k, v in _CALL_DURATIONS.items()}}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.1", "type": "summary_files_read", "payload": sorted(_FILES_READ)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.1", "type": "summary_files_written", "payload": sorted(_FILES_WRITTEN)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.1", "type": "anomaly_written_not_read", "payload": sorted(written_not_read)}, default=str) + "\n")
+        _LOG_HANDLE.write(json.dumps({"schema_version": "1.1", "type": "anomaly_read_not_written", "payload": sorted(read_not_written)}, default=str) + "\n")
         _LOG_HANDLE.close()
         _LOG_HANDLE = None
     print("\n" + "=" * 60)
