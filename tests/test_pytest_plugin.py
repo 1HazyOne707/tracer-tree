@@ -94,7 +94,9 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
         "test_sample.py::test_fail": "failed",
     }
 
+    assert all(event.get("schema_version") == "1.1" for event in events)
     calls = [event for event in events if event.get("type") == "call"]
+    assert not any("tracer_pytest_plugin." in event["payload"].get("function", "") for event in calls)
     assert any(
         event["payload"].get("test_id") == "test_sample.py::test_pass"
         and event["payload"].get("function", "").endswith(".helper")
@@ -131,4 +133,47 @@ def test_should_trace_skips_frozen_standard_library_modules():
 
     assert tracer._should_trace("<frozen posixpath>") is False
     assert tracer._should_trace("<frozen _collections_abc>") is False
-    assert tracer._should_trace(str(REPOSITORY_ROOT / "tracer_pytest_plugin.py")) is True
+    assert tracer._should_trace(str(REPOSITORY_ROOT / "tracer_pytest_plugin.py")) is False
+    assert tracer._should_trace(str(REPOSITORY_ROOT / "test_application.py")) is True
+
+
+
+def test_background_work_does_not_inherit_the_next_tests_identity(tmp_path):
+    sample = tmp_path / "test_background.py"
+    sample.write_text(
+        "import threading\n"
+        "started = threading.Event()\n"
+        "release = threading.Event()\n"
+        "def late_application_work():\n"
+        "    return 42\n"
+        "def worker():\n"
+        "    started.set()\n"
+        "    release.wait(5)\n"
+        "    late_application_work()\n"
+        "def test_first():\n"
+        "    global background\n"
+        "    background = threading.Thread(target=worker)\n"
+        "    background.start()\n"
+        "    assert started.wait(5)\n"
+        "def test_second():\n"
+        "    release.set()\n"
+        "    background.join(5)\n"
+        "    assert not background.is_alive()\n",
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(REPOSITORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    env["TRACER_TREE_LOG_DIR"] = str(tmp_path / "logs")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "tracer_pytest_plugin", "-q", str(sample)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    events = [json.loads(line) for log in (tmp_path / "logs").glob("*.jsonl")
+              for line in log.read_text(encoding="utf-8").splitlines()]
+    calls = [event["payload"] for event in events if event.get("type") == "call"]
+    late_calls = [call for call in calls if call["function"].endswith(".late_application_work")]
+    assert len(late_calls) == 1
+    assert late_calls[0]["test_id"] is None
+    assert any(call["function"].endswith(".worker")
+               and call["test_id"] == "test_background.py::test_first" for call in calls)
