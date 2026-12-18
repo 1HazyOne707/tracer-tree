@@ -138,7 +138,9 @@ def test_should_trace_skips_frozen_standard_library_modules():
 
 
 
-def test_background_work_does_not_inherit_the_next_tests_identity(tmp_path):
+def test_background_work_does_not_inherit_the_next_tests_identity(tmp_path, monkeypatch):
+    # The tracer module may already be imported by another test; launch pytest unchanged.
+    monkeypatch.setenv("TRACER_DISABLE_SUBPROCESS_INJECTION", "1")
     sample = tmp_path / "test_background.py"
     sample.write_text(
         "import threading\n"
