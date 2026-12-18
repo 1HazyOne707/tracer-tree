@@ -13,7 +13,9 @@ _PROJECT_NAME = "untitled"
 _LOG_FILE = None
 _LOG_HANDLE = None
 _LOCK = threading.Lock()
-_CALL_STACK = []
+_THREAD_STATE = threading.local()
+_TEST_STATE = threading.local()
+_CAPTURE_PREVIEWS = True
 _CALL_COUNTS = defaultdict(int)
 _CALL_DURATIONS = defaultdict(float)
 _IMPORTS = set()
@@ -34,10 +36,47 @@ def _should_trace(filename):
             return False
     return True
 
+def _call_stack():
+    stack = getattr(_THREAD_STATE, "call_stack", None)
+    if stack is None:
+        stack = []
+        _THREAD_STATE.call_stack = stack
+    return stack
+
+
+def _current_test_id():
+    return getattr(_TEST_STATE, "nodeid", None)
+
+
 def _current_caller():
-    if _CALL_STACK:
-        return _CALL_STACK[-1]["function"]
+    stack = _call_stack()
+    if stack:
+        return stack[-1]["function"]
     return "<module>"
+
+
+def set_capture_previews(enabled):
+    """Enable or disable argument/return previews for the active capture."""
+    global _CAPTURE_PREVIEWS
+    _CAPTURE_PREVIEWS = bool(enabled)
+
+
+def set_test_context(nodeid):
+    """Associate subsequent runtime events on this thread with one pytest node ID."""
+    _TEST_STATE.nodeid = str(nodeid)
+    _emit("pytest_test_start", {"test_id": _TEST_STATE.nodeid})
+
+
+def clear_test_context(outcome, reports=None):
+    """Close the active pytest test context and record its observed outcome."""
+    nodeid = _current_test_id()
+    if nodeid is not None:
+        _emit("pytest_test_end", {
+            "test_id": nodeid,
+            "outcome": str(outcome),
+            "reports": reports if isinstance(reports, list) else [],
+        })
+    _TEST_STATE.nodeid = None
 
 _original_open = builtins.open
 
@@ -63,7 +102,7 @@ def _patched_open(file, mode="r", *args, **kwargs):
             "type": event,
             "project": _PROJECT_NAME,
             "thread": threading.current_thread().name,
-            "payload": {"path": path, "mode": str(mode), "caller": _current_caller()}
+            "payload": {"path": path, "mode": str(mode), "caller": _current_caller(), "test_id": _current_test_id(), "thread_id": threading.get_ident()}
         }
         with _LOCK:
             _LOG_HANDLE.write(json.dumps(entry, default=str) + "\n")
@@ -84,7 +123,7 @@ def _patched_import(name, globals=None, locals=None, fromlist=(), level=0):
                 "type": "import",
                 "project": _PROJECT_NAME,
                 "thread": threading.current_thread().name,
-                "payload": {"module": name, "top_level": top, "caller": _current_caller()}
+                "payload": {"module": name, "top_level": top, "caller": _current_caller(), "test_id": _current_test_id(), "thread_id": threading.get_ident()}
             }
             with _LOCK:
                 _LOG_HANDLE.write(json.dumps(entry, default=str) + "\n")
@@ -95,14 +134,15 @@ def _tracer(frame, event, arg):
     global _CALL_SEQUENCE
 
     filename = frame.f_code.co_filename
-    func_name = frame.f_code.co_name
-    lineno = frame.f_lineno
-
     if not _should_trace(filename):
         return _tracer
 
+    func_name = frame.f_code.co_name
+    lineno = frame.f_lineno
     module_name = frame.f_globals.get("__name__", "<unknown>")
     full_name = f"{module_name}.{func_name}"
+    stack = _call_stack()
+    thread_id = threading.get_ident()
 
     if event == "call":
         _FUNCTIONS_CALLED.add(full_name)
@@ -110,8 +150,8 @@ def _tracer(frame, event, arg):
 
         _CALL_SEQUENCE += 1
         call_id = _CALL_SEQUENCE
-        parent_call_id = _CALL_STACK[-1]["call_id"] if _CALL_STACK else None
-
+        parent_call_id = stack[-1]["call_id"] if stack else None
+        test_id = _current_test_id()
         call_info = {
             "call_id": call_id,
             "parent_call_id": parent_call_id,
@@ -119,87 +159,78 @@ def _tracer(frame, event, arg):
             "file": filename,
             "line": lineno,
             "start": time.time(),
+            "test_id": test_id,
         }
-
-        _CALL_STACK.append(call_info)
+        stack.append(call_info)
 
         if _LOG_HANDLE:
-            local_vars = dict(frame.f_locals)
-            argcount = frame.f_code.co_argcount
-            varnames = frame.f_code.co_varnames[:argcount]
-            params = {
-                k: local_vars.get(k)
-                for k in varnames
-                if k in local_vars
+            payload = {
+                "call_id": call_id,
+                "parent_call_id": parent_call_id,
+                "function": full_name,
+                "file": filename,
+                "line": lineno,
+                "depth": len(stack) - 1,
+                "test_id": test_id,
+                "thread_id": thread_id,
             }
-
-            parts = []
-            for k, v in params.items():
-                try:
-                    parts.append(f"{k}={repr(v)[:40]}")
-                except Exception:
-                    pass
-
-            arg_preview = ", ".join(parts)[:80]
-
+            if _CAPTURE_PREVIEWS:
+                local_vars = dict(frame.f_locals)
+                argcount = frame.f_code.co_argcount
+                varnames = frame.f_code.co_varnames[:argcount]
+                parts = []
+                for key in varnames:
+                    if key in local_vars:
+                        try:
+                            parts.append(f"{key}={repr(local_vars[key])[:40]}")
+                        except Exception:
+                            pass
+                payload["args_preview"] = ", ".join(parts)[:80]
             entry = {
+                "schema_version": "1.0",
                 "ts": time.time(),
                 "dt": datetime.now().isoformat(),
                 "type": "call",
                 "project": _PROJECT_NAME,
                 "thread": threading.current_thread().name,
-                "payload": {
-                    "call_id": call_id,
-                    "parent_call_id": parent_call_id,
-                    "function": full_name,
-                    "file": filename,
-                    "line": lineno,
-                    "depth": len(_CALL_STACK) - 1,
-                    "args_preview": arg_preview
-                }
+                "payload": payload,
             }
-
             with _LOCK:
-                _LOG_HANDLE.write(
-                    json.dumps(entry, default=str) + "\n"
-                )
+                _LOG_HANDLE.write(json.dumps(entry, default=str) + "\n")
                 _LOG_HANDLE.flush()
 
     elif event == "return":
-        if _CALL_STACK:
-            call_info = _CALL_STACK.pop()
-
-            start = call_info["start"]
-            duration = time.time() - start
-
-            _CALL_DURATIONS[full_name] += duration
+        if stack:
+            call_info = stack.pop()
+            duration = time.time() - call_info["start"]
+            _CALL_DURATIONS[call_info["function"]] += duration
 
             if _LOG_HANDLE:
-                try:
-                    ret = repr(arg)[:60]
-                except Exception:
-                    ret = "<unrepresentable>"
-
+                payload = {
+                    "call_id": call_info["call_id"],
+                    "parent_call_id": call_info["parent_call_id"],
+                    "function": call_info["function"],
+                    "duration_ms": round(duration * 1000, 3),
+                    "depth": len(stack),
+                    "test_id": call_info["test_id"],
+                    "thread_id": thread_id,
+                }
+                if _CAPTURE_PREVIEWS:
+                    try:
+                        payload["return_preview"] = repr(arg)[:60]
+                    except Exception:
+                        payload["return_preview"] = "<unrepresentable>"
                 entry = {
+                    "schema_version": "1.0",
                     "ts": time.time(),
                     "dt": datetime.now().isoformat(),
                     "type": "return",
                     "project": _PROJECT_NAME,
                     "thread": threading.current_thread().name,
-                    "payload": {
-                        "call_id": call_info["call_id"],
-                        "parent_call_id": call_info["parent_call_id"],
-                        "function": full_name,
-                        "duration_ms": round(duration * 1000, 3),
-                        "return_preview": ret,
-                        "depth": len(_CALL_STACK)
-                    }
+                    "payload": payload,
                 }
-
                 with _LOCK:
-                    _LOG_HANDLE.write(
-                        json.dumps(entry, default=str) + "\n"
-                    )
+                    _LOG_HANDLE.write(json.dumps(entry, default=str) + "\n")
                     _LOG_HANDLE.flush()
 
     return _tracer
@@ -249,36 +280,44 @@ def _patched_popen_init(self, *args, **kwargs):
 subprocess.run = _patched_subprocess_run
 subprocess.Popen.__init__ = _patched_popen_init
 
-def start(project_name="untitled", log_dir="tracer_logs"):
-    global _PROJECT_NAME, _LOG_FILE, _LOG_HANDLE
+def start(project_name="untitled", log_dir="tracer_logs", *, capture_previews=True, include_pid=False):
+    global _PROJECT_NAME, _LOG_FILE, _LOG_HANDLE, _CAPTURE_PREVIEWS
+    if _LOG_HANDLE is not None:
+        return _LOG_FILE
     _PROJECT_NAME = project_name
+    _CAPTURE_PREVIEWS = bool(capture_previews)
     log_path = Path(log_dir)
     log_path.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    _LOG_FILE = log_path / f"{project_name}_{timestamp}.jsonl"
+    process_suffix = f"_{os.getpid()}" if include_pid else ""
+    _LOG_FILE = log_path / f"{project_name}_{timestamp}{process_suffix}.jsonl"
     _LOG_HANDLE = open(_LOG_FILE, "w", buffering=1)
     builtins.open = _patched_open
     builtins.__import__ = _patched_import
     sys.settrace(_tracer)
     threading.settrace(_tracer)
     _emit("tracer_start", {
+        "schema_version": "1.0",
         "log_file": str(_LOG_FILE),
         "pid": os.getpid(),
         "cwd": str(Path.cwd()),
+        "capture_previews": _CAPTURE_PREVIEWS,
     })
     print(f"[TRACER] Started logging to {_LOG_FILE}")
+    return _LOG_FILE
 
 def _emit(event_type, payload):
     global _LOG_HANDLE
     if _LOG_HANDLE is None:
         return
     entry = {
+        "schema_version": "1.0",
         "ts": time.time(),
         "dt": datetime.now().isoformat(),
         "type": event_type,
         "project": _PROJECT_NAME,
         "thread": threading.current_thread().name,
-        "payload": payload,
+        "payload": {**payload, "test_id": payload.get("test_id", _current_test_id()), "thread_id": threading.get_ident()},
     }
     with _LOCK:
         _LOG_HANDLE.write(json.dumps(entry, default=str) + "\n")
