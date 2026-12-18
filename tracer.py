@@ -68,6 +68,26 @@ def set_capture_previews(enabled):
     _CAPTURE_PREVIEWS = bool(enabled)
 
 
+def record_ci_run_context():
+    """Record GitHub Actions run identity when all required environment values exist."""
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    commit_sha = os.environ.get("GITHUB_SHA")
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    workspace = os.environ.get("GITHUB_WORKSPACE")
+    if not all(isinstance(value, str) and value for value in (repository, commit_sha, run_id, workspace)):
+        return False
+    _emit("ci_run_context", {
+        "repository": repository,
+        "commit_sha": commit_sha,
+        "run_id": run_id,
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "workflow": os.environ.get("GITHUB_WORKFLOW"),
+        "job": os.environ.get("GITHUB_JOB"),
+        "workspace": workspace,
+    })
+    return True
+
+
 def set_test_context(nodeid):
     """Associate runtime events in this pytest worker process with one test node ID."""
     global _ACTIVE_TEST_ID
