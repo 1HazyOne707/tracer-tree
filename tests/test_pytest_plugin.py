@@ -32,6 +32,13 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
     env["PYTHONPATH"] = str(REPOSITORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     env["TRACER_TREE_LOG_DIR"] = str(log_dir)
     env["TRACER_TREE_PROJECT"] = "pytest-plugin-test"
+    env["GITHUB_REPOSITORY"] = "acme/sample"
+    env["GITHUB_SHA"] = "a" * 40
+    env["GITHUB_RUN_ID"] = "12345"
+    env["GITHUB_RUN_ATTEMPT"] = "1"
+    env["GITHUB_WORKFLOW"] = "CI"
+    env["GITHUB_JOB"] = "test"
+    env["GITHUB_WORKSPACE"] = str(tmp_path)
 
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "tracer_pytest_plugin", "-q", str(sample)],
@@ -46,6 +53,22 @@ def test_pytest_plugin_tags_runtime_events_with_nodeid_and_outcome(tmp_path):
     logs = list(log_dir.glob("*.jsonl"))
     assert len(logs) == 1
     events = [json.loads(line) for line in logs[0].read_text(encoding="utf-8").splitlines()]
+
+    run_contexts = [
+        event["payload"] for event in events
+        if event.get("type") == "ci_run_context"
+    ]
+    assert run_contexts == [{
+        "repository": "acme/sample",
+        "commit_sha": "a" * 40,
+        "run_id": "12345",
+        "run_attempt": "1",
+        "workflow": "CI",
+        "job": "test",
+        "workspace": str(tmp_path),
+        "test_id": None,
+        "thread_id": run_contexts[0]["thread_id"],
+    }]
 
     outcomes = {
         event["payload"]["test_id"]: event["payload"]["outcome"]
