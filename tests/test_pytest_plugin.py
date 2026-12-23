@@ -179,3 +179,55 @@ def test_background_work_does_not_inherit_the_next_tests_identity(tmp_path, monk
     assert late_calls[0]["test_id"] is None
     assert any(call["function"].endswith(".worker")
                and call["test_id"] == "test_background.py::test_first" for call in calls)
+
+
+def test_interrupted_protocol_does_not_report_pass_from_setup_alone(tmp_path):
+    sample = tmp_path / "test_interrupted.py"
+    sample.write_text(
+        "def test_interrupted():\n"
+        "    raise KeyboardInterrupt('controlled interruption')\n",
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(REPOSITORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    env["TRACER_TREE_LOG_DIR"] = str(tmp_path / "logs")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "tracer_pytest_plugin", "-q", str(sample)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 2, result.stdout + result.stderr
+    events = [json.loads(line) for log in (tmp_path / "logs").glob("*.jsonl")
+              for line in log.read_text(encoding="utf-8").splitlines()]
+    ends = [event["payload"] for event in events if event.get("type") == "pytest_test_end"]
+    assert len(ends) == 1
+    assert ends[0]["reports"] == [{"phase": "setup", "outcome": "passed"}]
+    assert ends[0]["outcome"] == "incomplete"
+
+
+def test_interrupted_teardown_does_not_report_pass(tmp_path):
+    sample = tmp_path / "test_teardown.py"
+    sample.write_text(
+        "import pytest\n"
+        "@pytest.fixture\n"
+        "def interrupted_teardown():\n"
+        "    yield\n"
+        "    raise KeyboardInterrupt('controlled teardown interruption')\n"
+        "def test_interrupted(interrupted_teardown):\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(REPOSITORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    env["TRACER_TREE_LOG_DIR"] = str(tmp_path / "logs")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "tracer_pytest_plugin", "-q", str(sample)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 2, result.stdout + result.stderr
+    ends = [event["payload"] for log in (tmp_path / "logs").glob("*.jsonl")
+            for line in log.read_text(encoding="utf-8").splitlines()
+            if (event := json.loads(line)).get("type") == "pytest_test_end"]
+    assert len(ends) == 1
+    assert ends[0]["reports"] == [{"phase": "setup", "outcome": "passed"},
+                                  {"phase": "call", "outcome": "passed"}]
+    assert ends[0]["outcome"] == "incomplete"
