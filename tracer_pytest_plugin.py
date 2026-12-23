@@ -46,7 +46,10 @@ def pytest_runtest_protocol(item, nextitem):
             outcome = "failed"
         elif any(report["outcome"] == "skipped" for report in item_reports):
             outcome = "skipped"
-        elif item_reports and all(report["outcome"] == "passed" for report in item_reports):
+        elif (
+            {"setup", "call", "teardown"} <= {report["phase"] for report in item_reports}
+            and all(report["outcome"] == "passed" for report in item_reports)
+        ):
             outcome = "passed"
         tracer.clear_test_context(outcome, item_reports)
 
